@@ -17,7 +17,7 @@
 #include <string.h>
 #include <stdarg.h>
 
-#define MAX_CLIENTS_PER_DAY 1440
+#define MAX_VISITORS_PER_DAY 1440
 
 enum GLOBAL_KEYS { 
     KEY_CASH_MSQ,
@@ -28,7 +28,7 @@ enum GLOBAL_KEYS {
 //pamiec dzielona calego muzeum i kolejki IPC
 struct MuseumData{
     int visitors_count;
-    int pid_clients[MAX_VISITORS_PER_DAY];
+    int pid_visitors[MAX_VISITORS_PER_DAY];
     bool is_entry_blocked;
 }typedef MuseumData;
 
@@ -61,7 +61,8 @@ enum SEM_MUSEUM{
 enum SEM_OPERATIONS{
     SEM_WAIT=-1,
     SEM_SIGNAL=1
-}enum SIGNALS{
+};
+enum SIGNALS{
     SIG_PAUSE_ENTRY=SIGUSR1,
     SIG_RESUME_ENTRY=SIGUSR2,
     SIG_EVACUATE=SIGTERM
@@ -76,3 +77,21 @@ enum MSQ_SECURITY_STATE{
     MSQ_SECURITY_PASS,
     MSQ_SECURITY_REJECT
 };
+
+static inline void sem_operation(int semid, int sem_num,int op){
+    struct sembuf sb;
+    sb.sem_num=sem_num;
+    sb.sem_op=op;
+    sb.sem_flg=0;
+    if(semop(semid,&sb,1)==-1){
+        perror("błąd operacji semop");
+    }
+}
+static inline key_t get_ipc_key(int key_id){
+    key_t key=ftok(".",key_id);
+    if(key==-1){
+        perror("błąd generowania klucza ftok");
+        exit(EXIT_FAILURE);
+    }
+    return key;
+}

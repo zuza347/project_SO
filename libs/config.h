@@ -1,0 +1,49 @@
+#pragma once
+#include <stdbool.h>
+#include "low.h"
+#include "colors.h"
+char* CONFIG_FILEPATH="./config/config";
+char* LOGGING_FILEPATH="./logs/app.log";
+
+int TIME_PER_SEC, TIME_START, TIME_END;
+int COMPLEX_OPEN_TIME COMPLEX_CLOSE_TIME;
+int CLIENT_SPAWN_PERC, CLIENT_VIP_PERC;
+int CASHIER_MIN_PAYMENT_TIME, CASHIER_MAX_PAYMENT_TIME;
+
+enum CONFIG_VARS{
+    TIME_PER_SEC,
+    TIME_START,
+    TIME_END,
+    COMPLEX_OPEN_TIME,
+    COMPLEX_CLOSE_TIME,
+    CLIENT_SPAWN_PERC,
+    CLIENT_VIP_PERC,
+    CASHIER_MIN_PAYMENT_TIME,
+    CASHIER_MAX_PAYMENT_TIME
+    CONFIG_SIZE
+};
+int CONFIG[CONFIG_SIZE]
+
+
+int time_HHM(int hour, int min){
+    return hour*60+min;
+}
+
+void load_config(){
+    size_t size;
+    char* config=read_file(CONFIG_FILEPATH,&size);
+    free(config);
+}
+
+void set_config_vars(){
+    load_config();
+    TIME_PER_SEC=CONFIG[TIME__PER_SEC];
+    TIME_START=CONFIG[TIME__START];
+    TIME_END=CONFIG[TIME__END];
+
+    COMPLEX_OPEN_TIME=CONFIG[COMPLEX__OPEN_TIME];
+    COMPLEX_CLOSE_TIME=CONFIG[COMPLEX__CLOSE_TIME];
+
+    CASHIER_MIN_PAYMENT_TIME=CONFIG[CASHIER__MIN_PAYMENT_TIME];
+    CASHIER_MAX_PAYMENT_TIME=CONFIG[CASHIER__MAX_PAYMENT_TIME];
+}
