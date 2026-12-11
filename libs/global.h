@@ -19,6 +19,11 @@
 
 #define MAX_VISITORS_PER_DAY 1440
 
+extern int CASH_MSQID;
+extern int SECURITY_MSQID;
+extern int MUSEUM_SEMID;
+extern int MUSEUM_SHMID;
+extern bool CASH_OPEN;
 enum GLOBAL_KEYS { 
     KEY_CASH_MSQ,
     KEY_SECURITY_MSQ,
@@ -37,7 +42,7 @@ struct CashMsq{
     int mvalue;
 }typedef CashMsq;
 
-CashMsq MSQ_CASH;
+extern CashMsq MSQ_CASH;
 
 struct SecurityMsq{
     long mtype;
@@ -48,7 +53,7 @@ struct SecurityMsq{
     bool is_vip;
 }typedef SecurityMsq;
 
-SecurityMsq MSQ_SECURITY;
+extern SecurityMsq MSQ_SECURITY;
 
 //semafory sygnaly i stany
 
