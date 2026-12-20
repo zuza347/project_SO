@@ -24,6 +24,7 @@ extern int SECURITY_MSQID;
 extern int MUSEUM_SEMID;
 extern int MUSEUM_SHMID;
 extern bool CASH_OPEN;
+
 enum GLOBAL_KEYS { 
     KEY_CASH_MSQ,
     KEY_SECURITY_MSQ,
@@ -51,6 +52,7 @@ struct SecurityMsq{
     bool is_male;
     int bag_x,bag_y,bag_z;
     bool is_vip;
+    int status;
 }typedef SecurityMsq;
 
 extern SecurityMsq MSQ_SECURITY;
@@ -61,7 +63,7 @@ enum SEM_MUSEUM{
     SEM_MUSEUM_SHM,
     SEM_SECURITY_STATION_1,
     SEM_SECURITY_STATION_2,
-    SEM_MUSEUM_EUM
+    SEM_MUSEUM_NUM
 };
 enum SEM_OPERATIONS{
     SEM_WAIT=-1,

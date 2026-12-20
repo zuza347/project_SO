@@ -13,6 +13,7 @@ struct VisitorProfile{
 	bool is_male;
 	int bag_x,bag_y,bag_z;
 	bool is_vip;
+	
 }typedef VisitorProfile;
 
 VisitorProfile MY_PROFILE;
@@ -88,8 +89,9 @@ static inline void run_visitor_security(){
 	MSQ_SECURITY.bag_z=MY_PROFILE.bag_z;
 	MSQ_SECURITY.is_vip=MY_PROFILE.is_vip;
 
+
 	if(msgsnd(SECURITY_MSQID, &MSQ_SECURITY, sizeof(SecurityMsq) - sizeof(long), 0) == FAILURE){
-		perror("client-msgsnd-security");
+		perror("visitor-msgsnd-security");
 		sem_operation(MUSEUM_SEMID, SEM_SECURITY_STATION_1, SEM_SIGNAL);
 		exit(EXIT_FAILURE);
 	}
@@ -100,7 +102,7 @@ static inline void run_visitor_security(){
 	}
 	sem_operation(MUSEUM_SEMID,SEM_SECURITY_STATION_1,SEM_SIGNAL);
 
-	if(MSQ_SECURITY.mtype==MSQ_SECURITY_REJECT){
+	if(MSQ_SECURITY.status==MSQ_SECURITY_REJECT){
 		log_console(WHO__VISITORS,ACTION__LEFT,LOCATION__CASH_QUEUE,REASON__NOT_ENOUGH_SPACE);
 		shmdt(MUSEUM_DATA);
 		exit(EXIT_SUCCESS);

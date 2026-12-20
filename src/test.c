@@ -13,40 +13,10 @@ union semun {
 CashMsq MSQ_CASH;
 SecurityMsq MSQ_SECURITY;
 
-/* Stuby logowania wymagane przez libs/visitor.h i libs/cashier.h */
-#ifndef LOG_STUBS_DEFINED
-#define LOG_STUBS_DEFINED
-enum {
-    WHO__VISITOR = 1,
-    WHO__VISITORS,
-    WHO__CASHIER,
-    ACTION__ENTERED,
-    ACTION__RECIVED_BILL,
-    ACTION__LEFT,
-    ACTION__OPENED,
-    ACTION__RECIVED_PAY,
-    ACTION__CLOSED,
-    LOCATION__MUSEUM,
-    LOCATION__CASH_QUEUE,
-    LOCATION__MUSEUM_COMPLEX,
-    REASON__NONE,
-    REASON__NOT_ENOUGH_SPACE,
-    REASON__COMPLEX_CLOSED
-};
-#define log_console(who, action, location, reason) \
-    { (void)(who); (void)(action); (void)(location); (void)(reason); }
-#endif
-
+#include "../libs/loggin.h"
 #include "../libs/visitor.h"
-
-#if (__has_include("../libs/low.h") && __has_include("../libs/colors.h")) || \
-    (__has_include("low.h") && __has_include("colors.h"))
-#define HAS_CASHIER_H 1
 #include "../libs/cashier.h"
-#else
-#define HAS_CASHIER_H 0
-bool CASH_OPEN = true;
-#endif
+#define HAS_CASHIER_H 1
 
 static int tests_passed = 0;
 static int tests_failed = 0;
@@ -381,23 +351,13 @@ static void test_cashier(void) {
     pid_t cashier_pid = fork();
     if (cashier_pid == 0) {
         setup();
-        if (!CASH_OPEN || CASH_MSQID == -1 || COMPLEX_MAX_CAPACITY != 50) {
+        cashier_open();
+        if (!CASH_OPEN || CASH_MSQID == -1 || MUSEUM_SEMID == -1 || COMPLEX_MAX_CAPACITY != 50) {
             _exit(2);
         }
 
-        while (CASH_OPEN) {
-            if (msgrcv(CASH_MSQID, &MSQ_CASH, sizeof(MSQ_CASH.mvalue), MSQ_CASH_BUY, IPC_NOWAIT) == -1) {
-                if (errno == ENOMSG || errno == EINTR) {
-                    usleep(10000);
-                    continue;
-                }
-                _exit(3);
-            }
-            MSQ_CASH.mtype = MSQ_CASH_BILL;
-            if (msgsnd(CASH_MSQID, &MSQ_CASH, sizeof(MSQ_CASH.mvalue), 0) == -1) {
-                _exit(4);
-            }
-        }
+        run_cashier_loop();
+        cashier_close();
         _exit(EXIT_SUCCESS);
     }
 
@@ -415,11 +375,12 @@ static void test_cashier(void) {
     CHECK(WIFEXITED(vis_status) && WEXITSTATUS(vis_status) == EXIT_SUCCESS,
           "Integracja cashier <-> visitor: zakup biletu i odbior rachunku");
 
+    usleep(50000);
     kill(cashier_pid, SIG_EVACUATE);
     int cash_status = 0;
     waitpid(cashier_pid, &cash_status, 0);
     CHECK(WIFEXITED(cash_status) && WEXITSTATUS(cash_status) == EXIT_SUCCESS,
-          "cashier setup() i __close_complex_handler zamykaja kase po SIG_EVACUATE");
+          "cashier setup(), cashier_open(), run_cashier_loop() i SIG_EVACUATE dzialaja poprawnie");
 
     teardown_test_ipc(&ipc);
 #else
@@ -428,11 +389,279 @@ static void test_cashier(void) {
 #endif
 }
 
+/* ==================== 5. TESTY SECURITY (libs/security.h, src/security.c) ==================== */
+static volatile sig_atomic_t test_sec_running = 1;
+
+static void test_sec_evacuate_handler(int sig) {
+    (void)sig;
+    test_sec_running = 0;
+}
+
+static bool test_verify_baggage_rule(int x, int y, int z) {
+    return (x <= BAG_MAX_X && y <= BAG_MAX_Y && z <= BAG_MAX_Z);
+}
+
+static const char *resolve_security_src_path(void) {
+    FILE *f = fopen("security.c", "rb");
+    if (f) {
+        fclose(f);
+        return "security.c";
+    }
+    f = fopen("src/security.c", "rb");
+    if (f) {
+        fclose(f);
+        return "src/security.c";
+    }
+    return NULL;
+}
+
+static void test_security(void) {
+    printf("\n=== 5. Test modulu security (libs/security.h / src/security.c) ===\n");
+
+    /* 5a. Weryfikacja limitow bagazu z config.txt */
+    CHECK(test_verify_baggage_rule(BAG_MAX_X, BAG_MAX_Y, BAG_MAX_Z) == true,
+          "verify_baggage akceptuje bagaz dokladnie na limicie (55x35x20)");
+    CHECK(test_verify_baggage_rule(BAG_MAX_X + 1, BAG_MAX_Y, BAG_MAX_Z) == false &&
+          test_verify_baggage_rule(BAG_MAX_X, BAG_MAX_Y + 1, BAG_MAX_Z) == false &&
+          test_verify_baggage_rule(BAG_MAX_X, BAG_MAX_Y, BAG_MAX_Z + 1) == false,
+          "verify_baggage odrzuca bagaz przekraczajacy BAG_MAX_X, BAG_MAX_Y lub BAG_MAX_Z");
+
+    TestIpc ipc = {0};
+    if (!setup_test_ipc(&ipc)) {
+        CHECK(false, "Przygotowanie IPC dla testow security");
+        return;
+    }
+
+    /* 5b. Test semaforow obu stanowisk ochrony */
+    sem_operation(ipc.semid, SEM_SECURITY_STATION_1, SEM_WAIT);
+    int s1_wait = semctl(ipc.semid, SEM_SECURITY_STATION_1, GETVAL);
+    sem_operation(ipc.semid, SEM_SECURITY_STATION_1, SEM_SIGNAL);
+    int s1_sig = semctl(ipc.semid, SEM_SECURITY_STATION_1, GETVAL);
+
+    sem_operation(ipc.semid, SEM_SECURITY_STATION_2, SEM_WAIT);
+    int s2_wait = semctl(ipc.semid, SEM_SECURITY_STATION_2, GETVAL);
+    sem_operation(ipc.semid, SEM_SECURITY_STATION_2, SEM_SIGNAL);
+    int s2_sig = semctl(ipc.semid, SEM_SECURITY_STATION_2, GETVAL);
+
+    CHECK(s1_wait == 0 && s1_sig == 1 && s2_wait == 0 && s2_sig == 1,
+          "Semafory SEM_SECURITY_STATION_1 i SEM_SECURITY_STATION_2 dzialaja poprawnie");
+
+    /* 5c. Test protokolu ochrony <-> odwiedzajacy (OK bagaz, za duzy bagaz, VIP) */
+    int pipe_fd[2];
+    if (pipe(pipe_fd) == -1) {
+        perror("pipe");
+        teardown_test_ipc(&ipc);
+        return;
+    }
+
+    pid_t sec_pid = fork();
+    if (sec_pid == 0) {
+        close(pipe_fd[0]);
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = test_sec_evacuate_handler;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIG_EVACUATE, &sa, NULL);
+
+        while (test_sec_running) {
+            SecurityMsq msg;
+            if (msgrcv(ipc.sec_msqid, &msg, sizeof(SecurityMsq) - sizeof(long), MSQ_SECURITY_CHECK, 0) == -1) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                close(pipe_fd[1]);
+                _exit(2);
+            }
+
+            bool bag_ok = test_verify_baggage_rule(msg.bag_x, msg.bag_y, msg.bag_z);
+            int decision = (msg.is_vip || bag_ok) ? MSQ_SECURITY_PASS : MSQ_SECURITY_REJECT;
+            if (write(pipe_fd[1], &decision, sizeof(decision)) != (ssize_t)sizeof(decision)) {
+                close(pipe_fd[1]);
+                _exit(3);
+            }
+
+            msg.mtype = msg.visitor_pid;
+            msg.status = decision;
+            if (msgsnd(ipc.sec_msqid, &msg, sizeof(SecurityMsq) - sizeof(long), 0) == -1) {
+                close(pipe_fd[1]);
+                _exit(4);
+            }
+        }
+        close(pipe_fd[1]);
+        _exit(EXIT_SUCCESS);
+    }
+    close(pipe_fd[1]);
+
+    /* 1) Zwykly odwiedzajacy z poprawnym bagazem -> PASS */
+    pid_t v_ok = fork();
+    if (v_ok == 0) {
+        setup_visitor();
+        MY_PROFILE.is_vip = false;
+        MY_PROFILE.bag_x = BAG_MAX_X;
+        MY_PROFILE.bag_y = BAG_MAX_Y;
+        MY_PROFILE.bag_z = BAG_MAX_Z;
+        run_visitor_security();
+        shmdt(MUSEUM_DATA);
+        _exit(EXIT_SUCCESS);
+    }
+    int dec_ok = 0;
+    ssize_t r1 = read(pipe_fd[0], &dec_ok, sizeof(dec_ok));
+    int st_ok = 0;
+    waitpid(v_ok, &st_ok, 0);
+    CHECK(r1 == (ssize_t)sizeof(dec_ok) && dec_ok == MSQ_SECURITY_PASS &&
+          WIFEXITED(st_ok) && WEXITSTATUS(st_ok) == EXIT_SUCCESS,
+          "Ochrona przepuszcza odwiedzajacego (nie-VIP) z bagazem w limicie");
+
+    /* 2) Zwykly odwiedzajacy z za duzym bagazem -> REJECT */
+    pid_t v_big = fork();
+    if (v_big == 0) {
+        setup_visitor();
+        MY_PROFILE.is_vip = false;
+        MY_PROFILE.bag_x = BAG_MAX_X + 10;
+        MY_PROFILE.bag_y = BAG_MAX_Y;
+        MY_PROFILE.bag_z = BAG_MAX_Z;
+        run_visitor_security();
+        shmdt(MUSEUM_DATA);
+        _exit(EXIT_FAILURE);
+    }
+    int dec_big = 0;
+    ssize_t r2 = read(pipe_fd[0], &dec_big, sizeof(dec_big));
+    int st_big = 0;
+    waitpid(v_big, &st_big, 0);
+    CHECK(r2 == (ssize_t)sizeof(dec_big) && dec_big == MSQ_SECURITY_REJECT &&
+          WIFEXITED(st_big) && WEXITSTATUS(st_big) == EXIT_SUCCESS,
+          "Ochrona odrzuca odwiedzajacego (nie-VIP) z ponadwymiarowym bagazem");
+
+    /* 3) VIP z ponadwymiarowym bagazem -> PASS */
+    pid_t v_vip = fork();
+    if (v_vip == 0) {
+        setup_visitor();
+        MY_PROFILE.is_vip = true;
+        MY_PROFILE.bag_x = BAG_MAX_X + 25;
+        MY_PROFILE.bag_y = BAG_MAX_Y + 25;
+        MY_PROFILE.bag_z = BAG_MAX_Z + 25;
+        run_visitor_security();
+        shmdt(MUSEUM_DATA);
+        _exit(EXIT_SUCCESS);
+    }
+    int dec_vip = 0;
+    ssize_t r3 = read(pipe_fd[0], &dec_vip, sizeof(dec_vip));
+    int st_vip = 0;
+    waitpid(v_vip, &st_vip, 0);
+    CHECK(r3 == (ssize_t)sizeof(dec_vip) && dec_vip == MSQ_SECURITY_PASS &&
+          WIFEXITED(st_vip) && WEXITSTATUS(st_vip) == EXIT_SUCCESS &&
+          semctl(ipc.semid, SEM_SECURITY_STATION_1, GETVAL) == 1,
+          "Ochrona przepuszcza VIP mimo duzego bagazu i zwalnia semafor stanowiska");
+
+    close(pipe_fd[0]);
+    usleep(50000);
+    kill(sec_pid, SIG_EVACUATE);
+    int sec_status = 0;
+    waitpid(sec_pid, &sec_status, 0);
+    CHECK(WIFEXITED(sec_status) && WEXITSTATUS(sec_status) == EXIT_SUCCESS,
+          "Proces ochrony konczy prace poprawnie po sygnale SIG_EVACUATE");
+
+    /* 5d. Kompilacja i uruchomienie prawdziwego src/security.c (libs/security.h) */
+    const char *sec_src = resolve_security_src_path();
+    if (sec_src) {
+        char cmd[512];
+        const char *inc_dir = (strcmp(sec_src, "security.c") == 0) ? "../libs" : "libs";
+        const char *bin_path = "/tmp/test_security_bin";
+        snprintf(cmd, sizeof(cmd),
+                 "gcc -I%s %s -o %s", inc_dir, sec_src, bin_path);
+        int rc = system(cmd);
+        CHECK(rc == 0, "Kompilacja i linkowanie src/security.c oraz libs/security.h");
+
+        if (rc == 0) {
+            pid_t real_sec = fork();
+            if (real_sec == 0) {
+                execl(bin_path, "security", (char *)NULL);
+                _exit(11);
+            }
+
+            usleep(100000);
+            int early_st = 0;
+            pid_t dead = waitpid(real_sec, &early_st, WNOHANG);
+            CHECK(dead == 0, "Proces security.c uruchomil sie poprawnie i czeka na komunikaty");
+            if (dead != 0) {
+                remove(bin_path);
+                teardown_test_ipc(&ipc);
+                return;
+            }
+
+            /* Odwiedzajacy z bagazem w limicie -> przepuszczony */
+            pid_t rv_ok = fork();
+            if (rv_ok == 0) {
+                setup_visitor();
+                MY_PROFILE.is_vip = false;
+                MY_PROFILE.bag_x = BAG_MAX_X;
+                MY_PROFILE.bag_y = BAG_MAX_Y;
+                MY_PROFILE.bag_z = BAG_MAX_Z;
+                run_visitor_security();
+                shmdt(MUSEUM_DATA);
+                _exit(EXIT_SUCCESS);
+            }
+            int st_rv_ok = 0;
+            waitpid(rv_ok, &st_rv_ok, 0);
+            CHECK(WIFEXITED(st_rv_ok) && WEXITSTATUS(st_rv_ok) == EXIT_SUCCESS,
+                  "Prawdziwy proces security.c przepuszcza odwiedzajacego z poprawnym bagazem");
+
+            /* Odwiedzajacy z za duzym bagazem -> odrzucony (exit w run_visitor_security) */
+            pid_t rv_rej = fork();
+            if (rv_rej == 0) {
+                setup_visitor();
+                MY_PROFILE.is_vip = false;
+                MY_PROFILE.bag_x = BAG_MAX_X + 10;
+                MY_PROFILE.bag_y = BAG_MAX_Y;
+                MY_PROFILE.bag_z = BAG_MAX_Z;
+                run_visitor_security();
+                shmdt(MUSEUM_DATA);
+                _exit(EXIT_FAILURE);
+            }
+            int st_rv_rej = 0;
+            waitpid(rv_rej, &st_rv_rej, 0);
+            CHECK(WIFEXITED(st_rv_rej) && WEXITSTATUS(st_rv_rej) == EXIT_SUCCESS,
+                  "Prawdziwy proces security.c odrzuca odwiedzajacego z za duzym bagazem");
+
+            usleep(50000);
+            kill(real_sec, SIG_EVACUATE);
+            int st_real_sec = 0;
+            waitpid(real_sec, &st_real_sec, 0);
+            CHECK(WIFEXITED(st_real_sec) && WEXITSTATUS(st_real_sec) == EXIT_SUCCESS,
+                  "Prawdziwy proces security.c konczy prace poprawnie po SIG_EVACUATE");
+
+            remove(bin_path);
+        }
+    } else {
+        CHECK(false, "Nie znaleziono pliku src/security.c do sprawdzenia kompilacji");
+    }
+
+    teardown_test_ipc(&ipc);
+}
+
+static void ensure_src_cwd(void) {
+    FILE *f = fopen("security.c", "rb");
+    if (f) {
+        fclose(f);
+        return;
+    }
+    f = fopen("src/security.c", "rb");
+    if (f) {
+        fclose(f);
+        if (chdir("src") != 0) {
+            perror("chdir src");
+        }
+    }
+}
+
 int main(void) {
+    ensure_src_cwd();
+
     test_config();
     test_global();
     test_visitors();
     test_cashier();
+    test_security();
 
     printf("\n=== Podsumowanie ===\n");
     printf("Zaliczone: %d, Niezaliczone: %d\n", tests_passed, tests_failed);
