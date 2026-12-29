@@ -1,10 +1,6 @@
-#include "cashier.h" 
+#include "../libs/cashier.h"
 
-
-int main(void) { 
-    setup();
-     cashier_open();
-      run_cashier_loop();
-       cashier_close();
-        return EXIT_SUCCESS; 
+int main(void) {
+    run_cashier();
+    return 0;
 }

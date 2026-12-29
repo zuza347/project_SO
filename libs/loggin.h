@@ -1,42 +1,55 @@
 #pragma once
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <string.h>
 
-enum LOG_WHO {
-    WHO__VISITOR = 1,
-    WHO__VISITORS,
-    WHO__CASHIER,
-    WHO__SECURITY,
-    WHO__DIRECTOR
-};
+#include "loggin/WHO.h"
+#include "loggin/ACTION.h"
+#include "loggin/LOCATION.h"
+#include "loggin/REASON.h"
 
-enum LOG_ACTION {
-    ACTION__ENTERED = 1,
-    ACTION__RECIVED_BILL,
-    ACTION__LEFT,
-    ACTION__OPENED,
-    ACTION__RECIVED_PAY,
-    ACTION__CLOSED
-};
+#include "low.h"
+#include "colors.h"
+#include "config.h"
 
-enum LOG_LOCATION {
-    LOCATION__MUSEUM = 1,
-    LOCATION__CASH_QUEUE,
-    LOCATION__SECURITY_QUEUE,
-    LOCATION__MUSEUM_COMPLEX
-};
-
-enum LOG_REASON {
-    REASON__NONE = 1,
-    REASON__NOT_ENOUGH_SPACE,
-    REASON__SPACE_AVAILABLE,
-    REASON__COMPLEX_CLOSED
-};
-
-static inline void __log_console_impl(int who, int action, int location, int reason) {
-    printf("[LOG] who=%d action=%d location=%d reason=%d\n", who, action, location, reason);
-    fflush(stdout);
+static inline void __log_console(int who, int action, int location, int reason) {
+    printf_clr(WHO_CLR[who], "%-10d", getpid());
+    printf_clr(WHO_CLR[who], "%-12s", WHO_NAME[who]);
+    printf_clr(ACTION_CLR[action], "%-18s", ACTION_NAME[action]);
+    printf_clr(LOCATION_CLR[location], "%-20s", LOCATION_NAME[location]);
+    printf_clr(REASON_CLR[reason], "%-20s", REASON_NAME[reason]);
 }
 
-#define log_console(who, action, location, reason) \
-    { __log_console_impl((who), (action), (location), (reason)); }
+static inline void log_file(const char* filepath, int who, int action, int location, int reason, const char* data) {
+    char buffer[FILE_SIZE];
+    snprintf(buffer, sizeof(buffer), "%-10d%-12s%-18s%-20s%-20s%s\n",
+        getpid(),
+        WHO_NAME[who],
+        ACTION_NAME[action],
+        LOCATION_NAME[location],
+        REASON_NAME[reason],
+        data ? data : ""
+    );
+
+    append_file(filepath, buffer);
+}
+
+static inline void log_console(int who, int action, int location, int reason) {
+    __log_console(who, action, location, reason);
+    printf("\n");
+    log_file(LOGGING_FILEPATH, who, action, location, reason, "");
+}
+
+static inline void log_console_with_data(int who, int action, int location, int reason, char* (*data)(void)) {
+    __log_console(who, action, location, reason);
+    char* return_data = (data != NULL) ? data() : NULL;
+    if (return_data != NULL) {
+        printf("%s", return_data);
+    }
+    printf("\n");
+
+    log_file(LOGGING_FILEPATH, who, action, location, reason, return_data ? return_data : "");
+    free(return_data);
+}
